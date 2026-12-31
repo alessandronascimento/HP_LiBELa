@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "torch-libela"
+version = "0.1.0"
+description = "Exact binding thermodynamics of a small ligand on a 2D lattice receptor, in PyTorch"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-only"
+authors = [{ name = "Alessandro S. Nascimento" }]
+keywords = ["lattice model", "ligand binding", "partition function", "simulated annealing"]
+dependencies = ["torch>=2.1", "numpy", "matplotlib"]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+
+[project.scripts]
+torch-libela = "torch_libela.cli:main"
+
+[tool.setuptools]
+packages = ["torch_libela"]
+
+[tool.setuptools.package-data]
+torch_libela = ["viewer.html"]
+
+[tool.ruff]
+line-length = 100

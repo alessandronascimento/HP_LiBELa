@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: If you use this software, please cite it as below.
+title: torch-LiBELa
+type: software
+abstract: Exact binding thermodynamics of a small ligand on a 2D lattice receptor, in PyTorch.
+authors:
+  - given-names: Alessandro S.
+    family-names: Nascimento
+    affiliation: Instituto de Física de São Carlos, Universidade de São Paulo
+version: 0.1.0
+license: GPL-3.0-only
+repository-code: https://github.com/alessandronascimento/HP_LiBELa

@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Lattice binding explorer</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0c1f1b);--ink:light-dark(#10231f,#e9f3ee);--soft:light-dark(#5a6b66,#a3b8b1);--line:light-dark(#d3ddd9,#2c4640);--wall:light-dark(#7d8784,#64736e);--plus:#2166ac;--minus:#b2182b;--hot:#d9541e}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Inter Tight",Inter,system-ui,sans-serif;line-height:1.1;margin:0}
+header{background:#00463c;color:#fff;padding:18px max(16px,calc((100vw - 1180px)/2))}
+h1{font-size:32px}h2{font-size:19px;margin-bottom:10px}
+header p{margin:6px 0 0;color:#e6f5c8;max-width:75ch}
+main{max-width:1212px;margin:auto;padding:20px 16px 40px;display:grid;gap:28px;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
+@media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}}
+svg{display:block;width:100%}
+#board{max-height:72vh;touch-action:manipulation}
+#board rect{cursor:pointer}
+label{display:block;font-size:14px;color:var(--soft)}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-bottom:12px}.row>label{flex:1 1 130px}
+select,button{font:600 16px Inter,system-ui,sans-serif;min-height:44px;width:100%;color:var(--ink);background:var(--bg);border:1.5px solid var(--soft);border-radius:6px;padding:0 10px}
+textarea{display:block;width:100%;font:16px/1.35 ui-monospace,monospace;color:var(--ink);background:var(--bg);border:1.5px solid var(--soft);border-radius:6px;padding:8px;margin-top:4px}
+button{width:auto;cursor:pointer}button.go{background:#00463c;color:#fff;border-color:#00463c}
+input[type=range]{width:100%;height:32px;accent-color:#00a07f}
+label b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 16px;margin:0 0 6px}
+.nums div{border-top:2px solid var(--ink);padding-top:6px}
+.nums dt{font-size:14px;color:var(--soft)}.nums dd{margin:0;font:700 27px "Inter Tight",Inter,sans-serif;font-variant-numeric:tabular-nums}
+p{margin:0 0 10px}.note{font-size:14px;color:var(--soft)}
+section{margin-bottom:24px}
+#key{display:flex;align-items:center;gap:8px;font-size:14px;margin-top:8px;font-variant-numeric:tabular-nums}
+#ramp{flex:1;height:12px;border-radius:3px}
+text{font-family:Inter,system-ui,sans-serif}
+</style></head><body>
+<header><h1>Lattice binding explorer</h1>
+<p>Every pose of a three-site ligand is counted exactly, each time you change something. Click a cell to edit the receptor.</p></header>
+<main>
+<div>
+ <div class="row"><label for="lat">Receptor<select id="lat"></select></label>
+ <label for="map">Colour shows<select id="map"><option value="p">Chance a cell is covered</option><option value="e">Best energy per cell</option><option value="f">Free energy per cell</option></select></label></div>
+ <svg id="board" role="img" aria-label="Receptor lattice with the ligand"></svg>
+ <div id="key"><span id="lo"></span><span id="ramp"></span><span id="hi"></span></div>
+ <p class="note" id="legend" style="margin-top:8px"></p>
+ <label for="text">This receptor as text, for a .lattice file or Lattice.from_text<textarea id="text" readonly rows="5"></textarea></label>
+</div>
+<div>
+ <section><h2>Binding at <span id="tt"></span> K, kcal/mol</h2>
+ <dl class="nums"><div><dt>ΔF</dt><dd id="dF"></dd></div><div><dt>ΔU</dt><dd id="dU"></dd></div><div><dt>−TΔS</dt><dd id="dS"></dd></div></dl>
+ <p id="say"></p>
+ <label for="T">Temperature (K) <b id="oT"></b><input id="T" type="range" min="10" max="1500" step="10"></label>
+ <label for="eps">Contact energy ε (kcal/mol) <b id="oeps"></b><input id="eps" type="range" min="-2" max="0" step="0.05"></label>
+ <label for="alp">Charge factor α <b id="oalp"></b><input id="alp" type="range" min="-4" max="6" step="0.1"></label>
+ <label for="like">Like-charge energy (kcal/mol) <b id="olike"></b><input id="like" type="range" min="0" max="3" step="0.1"></label>
+ <div class="row"><label for="a0">Site 1<select id="a0"></select></label><label for="a1">Site 2<select id="a1"></select></label><label for="a2">Site 3<select id="a2"></select></label></div>
+ <div class="row"><label for="shape">Ligand shapes<select id="shape"><option value="triangle">Triangle (C++ draft)</option><option value="chain">Chain, bent or straight</option></select></label>
+ <label for="site">Charged receptor sites<select id="site"><option value="contact">Occupied, felt by contact</option><option value="overlap">Empty, ligand sits on them</option></select></label></div>
+ </section>
+ <section><h2>Simulated annealing, live</h2>
+ <div class="row"><button class="go" id="run">Start cooling</button><button id="best">Show lowest pose</button>
+ <label for="jump">Jumps<select id="jump"><option value="0.05">5 % of moves</option><option value="0">None</option></select></label>
+ <label for="speed">Cooling<select id="speed"><option value="600">Fast</option><option value="3000" selected>Medium</option><option value="15000">Slow</option></select></label></div>
+ <svg id="trace" height="190" role="img" aria-label="Energy of the annealed ligand against the exact mean energy"></svg>
+ <p class="note" id="sa" aria-live="polite" style="margin-top:8px"></p></section>
+</div>
+</main>
+<script>
+/* Model. Mirrors scan.py and thermo.py; checked against them in tests/test_viewer.py. */
+const CFG = /*CONFIG*/null;
+const TYPES = "H+-";
+function siteFields(m) { // energy of one ligand site of each type in each cell; Infinity if blocked
+  const g = m.grid, H = g.length, W = g[0].length, k = CFG.kernels[m.sites], grease = m.sites === "contact" ? 1 : 0;
+  const pair = (t, s) => t === 0 ? (s === grease ? m.eps : 0) : Math.abs(s) !== 2 ? 0 : (t === 1) === (s > 0) ? m.like : m.alp * m.eps;
+  return [0, 1, 2].map(t => g.map((row, r) => row.map((s, c) => {
+    if (m.sites === "contact" ? s !== 0 : s === 1) return Infinity;
+    let e = 0;
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++)
+      if (k[i + 1][j + 1] && r + i >= 0 && r + i < H && c + j >= 0 && c + j < W) e += pair(t, g[r + i][c + j]);
+    return e;
+  })));
+}
+function scan(m) {
+  const H = m.grid.length, W = m.grid[0].length, f = siteFields(m), off = CFG.offsets[m.shapes], types = [...m.ligand].map(x => TYPES.indexOf(x));
+  const energy = (o, r, c) => {
+    let e = 0;
+    for (let a = 0; a < 3; a++) { const y = r + off[o][a][0], x = c + off[o][a][1]; if (y < 0 || y >= H || x < 0 || x >= W) return Infinity; e += f[types[a]][y][x]; }
+    return e;
+  };
+  const poses = [];
+  let ref = 0;
+  off.forEach((sites, o) => {
+    const span = a => Math.max(...sites.map(s => s[a])) - Math.min(...sites.map(s => s[a]));
+    ref += Math.max(0, H - span(0)) * Math.max(0, W - span(1));
+    for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) { const e = energy(o, r, c); if (e < Infinity) poses.push({ o, r, c, e }); }
+  });
+  return { H, W, off, poses, ref, energy, low: poses.reduce((a, p) => Math.min(a, p.e), Infinity) };
+}
+function thermo(s, T) {
+  const RT = CFG.R * T, w = s.poses.map(p => Math.exp(-(p.e - s.low) / RT)), z = w.reduce((a, b) => a + b, 0);
+  const lnQ = Math.log(z) - s.low / RT, U = s.poses.reduce((a, p, i) => a + p.e * w[i], 0) / z;
+  const dF = -RT * (lnQ - Math.log(s.ref));
+  return { p: w.map(x => x / z), lnQ, U, dF, dU: U, mTdS: dF - U };
+}
+function cover(s, visit) { s.poses.forEach((p, i) => s.off[p.o].forEach(d => visit(p.r + d[0], p.c + d[1], p, i))); }
+</script>
+<script>
+if (CFG) {
+const $ = i => document.getElementById(i), NS = "http://www.w3.org/2000/svg";
+const el = (n, a, t) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); if (t != null) e.textContent = t; return e; };
+const m = { grid: CFG.lattices[0].grid.map(r => [...r]), ligand: CFG.ligand, shapes: CFG.shapes, sites: CFG.sites, eps: CFG.epsilon, alp: CFG.alpha, like: CFG.like, T: CFG.T };
+let s, th, pose = null, sa = null, shown = "p", pick = 0;
+const f2 = x => (Math.abs(x) < 0.005 ? 0 : x).toFixed(2).replace("-", "−");
+const LAYER = { board: null };
+
+CFG.lattices.forEach((l, i) => $("lat").append(new Option(l.name.replace(/_/g, " "), i)));
+$("lat").append(new Option("edited", "x")); $("lat").lastChild.hidden = true;
+for (const i of [0, 1, 2]) for (const [v, n] of [["H", "H, hydrophobic"], ["+", "+, positive"], ["-", "−, negative"]]) $("a" + i).append(new Option(n, v));
+
+function sync() {
+  for (const [id, k] of [["T", "T"], ["eps", "eps"], ["alp", "alp"], ["like", "like"]]) { $(id).value = m[k]; $("o" + id).textContent = k === "T" ? m[k] : f2(m[k]); }
+  [0, 1, 2].forEach(i => $("a" + i).value = m.ligand[i]);
+  $("shape").value = m.shapes; $("site").value = m.sites; $("map").value = shown; $("lat").value = pick; $("tt").textContent = m.T;
+  $("text").value = `${m.grid.length} ${m.grid[0].length}\n` + m.grid.map(r => r.map(q => String(q).padStart(2)).join(" ")).join("\n") + "\n";
+}
+const cellsOf = p => s.off[p.o].map(d => [p.r + d[0], p.c + d[1]]);
+
+function update(rescan) {
+  if (rescan) { stop(); sa = null; s = scan(m); pose = s.poses.find(p => p.e < s.low + 1e-9) || null; $("sa").textContent = "The ligand starts hot in a random pose, then cools from 1000 K to 50 K. It never sees the exact answer."; }
+  sync();
+  if (!s.poses.length) { th = null; for (const i of ["dF", "dU", "dS"]) $(i).textContent = "–"; $("say").textContent = "The ligand does not fit anywhere on this lattice."; }
+  else {
+    th = thermo(s, m.T);
+    $("dF").textContent = f2(th.dF); $("dU").textContent = f2(th.dU); $("dS").textContent = f2(th.mTdS);
+    const g = s.poses.filter(p => p.e < s.low + 1e-9).length, pg = g * Math.exp(-s.low / (CFG.R * m.T) - th.lnQ);
+    $("say").textContent = `${s.poses.length} poses fit, out of ${s.ref} on an open sheet. The lowest energy, ${f2(s.low)}, is shared by ${g} ${g === 1 ? "pose" : "poses"} and holds ${(100 * pg).toFixed(pg < 0.1 ? 1 : 0)} % of the population.`;
+  }
+  board(); trace();
+}
+function values() {
+  const v = m.grid.map(r => r.map(() => shown === "p" || shown === "f" ? 0 : Infinity));
+  if (!th) return m.grid.map(r => r.map(() => NaN));
+  cover(s, (r, c, p, i) => { if (shown === "e") v[r][c] = Math.min(v[r][c], p.e); else v[r][c] += th.p[i]; });
+  if (shown === "f") return v.map(r => r.map(x => x > 0 ? -CFG.R * m.T * Math.log(x) : Infinity));
+  return v;
+}
+const RAMP = { p: ["#e4f3ec", "#00876a"], e: ["#e3edf8", "#1f5fa8"], f: ["#efe7f6", "#6a3d9a"] };
+const mix = (a, b, t) => "#" + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, "0")).join("");
+function board() {
+  const b = $("board"), H = s.H, W = s.W, v = values(), fin = v.flat().filter(Number.isFinite), [c0, c1] = RAMP[shown];
+  let lo = Math.min(...fin), hi = Math.max(...fin);
+  if (shown === "p") { lo = 0; hi = 1; } if (shown === "f") { lo = 0; hi = 5; }
+  const strong = x => shown === "p" ? x : hi === lo ? 0.5 : Math.min(1, Math.max(0, (hi - x) / (hi - lo)));
+  b.setAttribute("viewBox", `-0.55 -0.55 ${W + 0.6} ${H + 0.6}`); b.replaceChildren();
+  for (let i = 0; i < W; i++) b.append(el("text", { x: i + 0.5, y: -0.14, "font-size": 0.26, "text-anchor": "middle", fill: "var(--soft)" }, i));
+  for (let i = 0; i < H; i++) b.append(el("text", { x: -0.28, y: i + 0.6, "font-size": 0.26, "text-anchor": "middle", fill: "var(--soft)" }, i));
+  m.grid.forEach((row, r) => row.forEach((q, c) => {
+    const free = m.sites === "contact" ? q === 0 : q !== 1, x = v[r][c];
+    const fill = q === 1 ? "var(--wall)" : !free ? (q > 0 ? "var(--plus)" : "var(--minus)") : Number.isFinite(x) ? mix(c0, c1, strong(x)) : "var(--bg)";
+    const cell = el("rect", { x: c + 0.03, y: r + 0.03, width: 0.94, height: 0.94, rx: 0.06, fill, stroke: free ? (q ? (q > 0 ? "var(--plus)" : "var(--minus)") : "var(--line)") : "none", "stroke-width": q ? 0.08 : 0.03 });
+    cell.append(el("title", {}, `row ${r}, column ${c}` + (free && Number.isFinite(x) ? `: ${shown === "p" ? (100 * x).toFixed(1) + " %" : f2(x) + " kcal/mol"}` : "")));
+    cell.onclick = () => { m.grid[r][c] = { 0: 1, 1: 2, 2: -2, "-2": 0 }[q]; pick = "x"; $("lat").lastChild.hidden = false; update(true); };
+    b.append(cell);
+    if (Math.abs(q) === 2) b.append(el("text", { x: free ? c + 0.2 : c + 0.5, y: free ? r + 0.32 : r + 0.68, "font-size": free ? 0.34 : 0.55, "font-weight": 700, "text-anchor": "middle", fill: free ? (q > 0 ? "var(--plus)" : "var(--minus)") : "#fff", "pointer-events": "none" }, q > 0 ? "+" : "−"));
+  }));
+  b.append(LAYER.board = el("g", { "pointer-events": "none" })); ligand();
+  $("ramp").style.background = shown === "p" ? `linear-gradient(90deg,${c0},${c1})` : `linear-gradient(90deg,${c1},${c0})`;
+  $("lo").textContent = fin.length ? (shown === "p" ? "0 %" : f2(lo)) : ""; $("hi").textContent = fin.length ? (shown === "p" ? "100 %" : shown === "f" ? "5 or more" : f2(hi) + " kcal/mol") : "";
+  $("legend").textContent = (m.sites === "contact" ? "Grey, blue and red squares are receptor atoms. " : "Only grey squares block the ligand. ") + "Circles are the ligand. A click turns a cell from empty to wall, positive, negative and back.";
+}
+function ligand() {
+  const g = LAYER.board; g.replaceChildren(); if (!pose) return;
+  const q = cellsOf(pose);
+  g.append(el("polyline", { points: q.map(([r, c]) => `${c + 0.5},${r + 0.5}`).join(" "), fill: "none", stroke: "#111", "stroke-width": 0.12 }));
+  q.forEach(([r, c], i) => {
+    const t = m.ligand[i];
+    g.append(el("circle", { cx: c + 0.5, cy: r + 0.5, r: 0.33, fill: t === "H" ? "#3b3b3b" : t === "+" ? "var(--plus)" : "var(--minus)", stroke: "#fff", "stroke-width": 0.05 }));
+    g.append(el("text", { x: c + 0.5, y: r + 0.64, "font-size": 0.4, "font-weight": 700, "text-anchor": "middle", fill: "#fff" }, t === "-" ? "−" : t));
+  });
+}
+
+/* Annealing: the same moves as anneal.py. */
+const rnd = n => Math.floor(Math.random() * n), T0 = 1000, T1 = 50;
+function step(T, jump) {
+  const u = Math.random(), n = s.off.length; let { o, r, c } = pose;
+  if (u < jump) { o = rnd(n); r = rnd(s.H); c = rnd(s.W); }
+  else if (u < (1 + jump) / 2) { const q = rnd(n), k = rnd(3); r += s.off[o][k][0] - s.off[q][k][0]; c += s.off[o][k][1] - s.off[q][k][1]; o = q; }
+  else { const d = [[-1, 0], [0, 1], [1, 0], [0, -1]][rnd(4)]; r += d[0]; c += d[1]; }
+  const e = s.energy(o, r, c);
+  if (Math.random() < Math.exp((pose.e - e) / (CFG.R * T))) pose = { o, r, c, e };
+}
+function stop() { if (sa) { cancelAnimationFrame(sa.raf); if (!sa.done) sa = null; } $("run").textContent = "Start cooling"; }
+function start() {
+  if (!s.poses.length) return;
+  stop(); pose = s.poses[rnd(s.poses.length)];
+  sa = { n: 0, total: +$("speed").value, jump: +$("jump").value, pts: [], done: false }; $("run").textContent = "Stop";
+  const frames = matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : 400;
+  const tick = () => {
+    const per = Math.max(1, Math.round(sa.total / frames)); let sum = 0, k = 0, T;
+    for (; k < per && sa.n < sa.total; k++) { T = T0 * (T1 / T0) ** (sa.n++ / (sa.total - 1)); step(T, sa.jump); sum += pose.e; }
+    if (k) sa.pts.push([T, sum / k]);
+    if (sa.n >= sa.total) {
+      sa.done = true; stop();
+      $("sa").textContent = pose.e < s.low + 1e-9 ? `Found it: the run ended at ${f2(pose.e)}, the exact minimum.` : `Missed: the run ended at ${f2(pose.e)}, but the exact minimum is ${f2(s.low)}. Try slower cooling or allow jumps.`;
+    } else { $("sa").textContent = `${T.toFixed(0)} K, energy ${f2(pose.e)}`; sa.raf = requestAnimationFrame(tick); }
+    ligand(); trace();
+  };
+  tick();
+}
+function trace() {
+  const v = $("trace"), W = v.clientWidth || 400, H = 190, L = 46, B = 40; v.setAttribute("viewBox", `0 0 ${W} ${H}`); v.replaceChildren(); if (!th) return;
+  const pts = sa ? sa.pts : [], top = Math.max(0, ...pts.map(p => p[1])), low = Math.min(s.low, -0.5);
+  const x = T => L + (W - L - 10) * Math.log(T0 / T) / Math.log(T0 / T1), y = e => 22 + (H - B - 28) * (top - e) / (top - low);
+  for (const T of [1000, 500, 200, 100, 50]) v.append(el("text", { x: x(T), y: H - 22, "font-size": 13, "text-anchor": T === 50 ? "end" : "middle", fill: "var(--soft)" }, T));
+  v.append(el("text", { x: (W + L) / 2, y: H - 4, "font-size": 13, "text-anchor": "middle", fill: "var(--soft)" }, "Temperature (K), cooling to the right"));
+  for (const e of [top, (top + low) / 2, low]) { v.append(el("line", { x1: L, x2: W - 10, y1: y(e), y2: y(e), stroke: "var(--line)" })); v.append(el("text", { x: L - 6, y: y(e) + 4, "font-size": 13, "text-anchor": "end", fill: "var(--soft)" }, f2(e))); }
+  const path = (q, a) => v.append(el("polyline", { points: q.map(p => `${x(p[0])},${y(p[1])}`).join(" "), fill: "none", ...a }));
+  path(pts, { stroke: "var(--hot)", "stroke-width": 1.5 });
+  path(Array.from({ length: 41 }, (_, i) => { const T = T0 * (T1 / T0) ** (i / 40); return [T, thermo(s, T).U]; }), { stroke: "var(--ink)", "stroke-width": 2.5, "stroke-dasharray": "7 4" });
+  v.append(el("text", { x: L + 4, y: 14, "font-size": 13, fill: "var(--ink)" }, "Dashed: exact mean, kcal/mol"));
+  v.append(el("text", { x: W - 10, y: 14, "font-size": 13, "text-anchor": "end", fill: "var(--hot)" }, "Annealing"));
+}
+
+$("lat").onchange = e => { pick = e.target.value; m.grid = CFG.lattices[pick].grid.map(r => [...r]); $("lat").lastChild.hidden = true; update(true); };
+$("map").onchange = e => { shown = e.target.value; board(); };
+$("T").oninput = e => { m.T = +e.target.value; update(false); };
+for (const k of ["eps", "alp", "like"]) $(k).oninput = e => { m[k] = +e.target.value; update(true); };
+for (const i of [0, 1, 2]) $("a" + i).onchange = () => { m.ligand = [0, 1, 2].map(j => $("a" + j).value).join(""); update(true); };
+$("shape").onchange = e => { m.shapes = e.target.value; update(true); };
+$("site").onchange = e => { m.sites = e.target.value; update(true); };
+$("run").onclick = () => sa && !sa.done ? (stop(), $("sa").textContent = "Stopped.") : start();
+$("best").onclick = () => { stop(); pose = s.poses.find(p => p.e < s.low + 1e-9) || null; $("sa").textContent = pose ? `Lowest-energy pose from the exact count: ${f2(s.low)} kcal/mol.` : ""; ligand(); };
+update(true);
+const ro = new ResizeObserver(trace); ro.observe($("trace"));
+}
+</script>
+</body></html>
