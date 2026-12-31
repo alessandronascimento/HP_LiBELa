@@ -21,7 +21,7 @@ import torch.nn.functional as F
 from .energy import EnergyModel
 from .lattice import Lattice
 from .ligand import Ligand
-from .scan import site_fields
+from .scan import COVERED, N_TYPES, covered_water, site_fields
 from .thermo import R_CODATA
 
 
@@ -78,7 +78,7 @@ def anneal(
     # Energy of one ligand site in each cell; +inf where it is blocked or off the edge.
     fields, blocked = site_fields(lattice.grid[None].to(device), model)
     site_energy = torch.einsum(
-        "t,tkhw->khw", model.coefficients.to(device, real), fields[0].to(real)
+        "t,tkhw->khw", model.coefficients.to(device, real), fields[0, :, :N_TYPES].to(real)
     )
     site_energy = torch.where(blocked[0] > 0, torch.inf, site_energy)
     offsets = ligand.offsets.to(device)
@@ -91,8 +91,17 @@ def anneal(
     base = torch.arange(n_sites, device=device) * site_energy[0].numel()
     shifts = base + offsets[..., 0] * width + offsets[..., 1]  # (states, sites)
 
+    # Water under one ligand site is no longer there for its charged neighbours.
+    water = F.pad(fields[0, 3, COVERED].to(real), (pad,) * 4).flatten()
+    refund = -float(model.coefficients[3]) * covered_water(ligand, model).to(device, real)
+    solvent = bool((refund != 0).any())
+
     def energy(state, row, col):
-        return flat[shifts[state] + ((row + pad) * width + col + pad)[:, None]].sum(1)
+        origin = ((row + pad) * width + col + pad)[:, None]
+        e = flat[shifts[state] + origin].sum(1)
+        if solvent:
+            e = e + (refund[state] * water[(shifts - base)[state] + origin]).sum(1)
+        return e
 
     def integers(high):
         return torch.randint(high, (chains,), generator=rng, device=device)

@@ -2,11 +2,65 @@
 
 ## Energy
 
-    E = ε n_hydrophobic + α ε n_opposite + ε_like n_like
+    E = ε n_hydrophobic + α ε n_opposite + ε_like n_like + ω ε n_water
 
 A ligand site feels the 8 cells around it (diagonals weigh the same). `n_hydrophobic` counts
 H sites next to state 1, `n_opposite` counts charged sites next to the opposite charge, and
 `n_like` counts like charges. The draft has no like-charge term, so `ε_like` is 0 by default.
+`n_water` is the solvent term described next; ω is 0 by default, which is the draft's model.
+
+## Solvent
+
+State 3 is an empty cell that holds water. The rules proposed by A. S. Nascimento:
+
+- water does not block the ligand, which displaces it;
+- a hydrophobic ligand site gains nothing from water;
+- a charged ligand site has a weak attraction to water: ω ε per contact, with ω < 1 < α;
+- the unbound ligand is in water, and state 0 is now a dry, solvent-free cell.
+
+Rules added to make this a complete model:
+
+- **Contacts are counted after displacement.** A cell that the ligand covers holds no water, so a site
+  does not count water under its own neighbour. In the triangle each site touches the other two, so
+  a charged site in bulk water has 8 - 2 = 6 water contacts.
+- **The reference is the ligand in bulk water**, on an open sheet of the receptor's size. For `H+-`
+  its energy is U_ref = 12 ω ε, and ΔU = U - U_ref contains the price of desolvation. For the chain, U_ref is a
+  thermal average over shapes.
+- **Water lies beyond the edge of the lattice.** A sheet of only water then has ΔF = ΔU = ΔS = 0 exactly.
+  The ligand still cannot leave the lattice.
+- **Both sides lose water** (chosen by A. S. Nascimento). The receptor's charges attract water with the same ω, so the
+  ligand also pays ω|ε| for each water contact that it takes from them. No new parameter.
+  `receptor_water=False` counts only the water that the ligand loses.
+
+With `sites="overlap"` a charged site gains ω ε from the water cell it covers, and has no neighbours to count.
+
+### What the solvent does
+
+In a receptor whose empty cells are all wet, solvent changes nothing but the pair energies. With
+w = ω|ε|, energies measured from the unbound ligand are exactly those of the solvent-free model with
+
+| Contact | No solvent | Solvent, ligand side only | Solvent, both sides (default) |
+|---|---|---|---|
+| hydrophobic site, state 1 | ε | ε | ε |
+| charged site, state 1 | 0 | +w | +w |
+| opposite charges | αε | αε + w | αε + 2w |
+| like charges | ε_like | ε_like + w | ε_like + 2w |
+| hydrophobic site, receptor charge | 0 | 0 | +w |
+
+This is the usual exchange form of lattice contact energies. Three consequences:
+
+1. An ion pair is worth forming in water only if ω < α/2 (ω < α if only the ligand loses water).
+2. Like charges now cost something even with ε_like = 0, but only because of lost water.
+3. **State 0 is what makes the solvent more than a change of parameters.** A dry cell next to a charged site costs w and
+   gives nothing back, so a dry pocket penalises charges that a wet pocket does not.
+
+### What it leaves out
+
+- Water-water contacts, and any free energy for releasing water from a hydrophobic wall. In this model ε already
+  stands for the hydrophobic effect, which is that release. A separate term would count it twice.
+- Entropy of the water. ω ε is an energy that does not depend on temperature, so ΔU and ΔS are those of the model.
+  Only ΔF should be compared with experiment, and only for trends.
+- ω is not fitted to anything. Report results over a range of ω.
 
 ## Choices that change the science
 
@@ -100,6 +154,16 @@ second basin at -4.5 lies only 0.5 kcal/mol above the minimum, behind a barrier 
 - the annealing sampler at fixed temperature against exact Boltzmann probabilities (chi-square, 40000 chains);
 - the viewer's JavaScript against the package (needs node).
 
+For the solvent, `tests/test_solvent.py` checks:
+
+- every pose on random receptors with states 0, 1, 2, -2 and 3 against plain loops that write the ligand over the
+  water and then count all contacts;
+- ω = 0 gives the solvent-free energies bit for bit, on all five lattices;
+- a sheet of water binds nothing, and a hydrophobic ligand feels ω only through the receptor's charges;
+- the pair energies in the table above, pose by pose;
+- annealing with solvent against exact Boltzmann probabilities (chi-square, 20000 chains);
+- ΔS = -d(ΔF)/dT by automatic differentiation, with a reference that has several energy levels.
+
 ## What differs from the C++ draft
 
 The draft's single-temperature results are right and are reproduced. These parts are not:
@@ -139,7 +203,8 @@ Nothing quantum is implemented or tested yet. The code is arranged so that the n
   Σ φ_a(r) x[a, r], where φ is what `scan.site_fields` gives. The constraints are quadratic: one cell per site,
   and for the triangle every pair of sites in different, touching cells (three mutually touching cells
   always lie in one 2 x 2 block). The problem is therefore an exact QUBO, with no list of poses. The default
-  lattice has 31 free cells, so 93 qubits: too many for a full state vector.
+  lattice has 31 free cells, so 93 qubits: too many for a full state vector. The solvent keeps this form: in the
+  triangle all sites touch, so the correction for covered water is linear as well.
 
 A search finds the ground state. The partition function needs thermal averages, which is a separate and
 harder quantum task. Decide which one the project is about.

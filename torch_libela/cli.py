@@ -26,6 +26,10 @@ def main(argv=None) -> None:
     p.add_argument("-e", "--epsilon", type=float, default=-0.5, help="kcal/mol (default -0.5)")
     p.add_argument("-a", "--alpha", type=float, default=3.0, help="charge factor (default 3)")
     p.add_argument("--like-charge", type=float, default=0.0, help="kcal/mol per like pair")
+    p.add_argument("-w", "--omega", type=float, help="water contact of a charged site, as a fraction "
+                   "of epsilon (default 0.2 if the lattice has water cells (3), else 0)")
+    p.add_argument("--receptor-water", action=argparse.BooleanOptionalAction, default=True,
+                   help="also charge for the water that the ligand takes from receptor charges")
     p.add_argument("-t", "--temperature", type=float, default=300.0, help="K (default 300)")
     p.add_argument("-i", "--ti", type=float, default=25.0, help="scan: first temperature")
     p.add_argument("-f", "--tf", type=float, default=3000.0, help="scan: last temperature")
@@ -41,20 +45,22 @@ def main(argv=None) -> None:
 
     lattice = Lattice.from_file(a.lattice)
     ligand = Ligand(a.ligand, a.shapes)
-    model = EnergyModel(a.epsilon, a.alpha, a.like_charge, a.sites)
+    omega = a.omega if a.omega is not None else 0.2 if lattice.has_water else 0.0
+    model = EnergyModel(a.epsilon, a.alpha, a.like_charge, a.sites,
+                        omega=omega, receptor_water=a.receptor_water)
     states = scan(lattice, ligand, model, a.device)
     b = binding_thermodynamics(states, a.temperature)
     ground = states.ground_states()
 
     print(f"{lattice.name}  ({lattice.shape[0]} x {lattice.shape[1]})\n{lattice}\n")
-    print(f"ligand {ligand.label} ({ligand.shapes}), epsilon {a.epsilon}, alpha {a.alpha}")
+    print(f"ligand {ligand.label} ({ligand.shapes}), epsilon {a.epsilon}, alpha {a.alpha}, omega {omega}")
     print(f"microstates      {states.n_states} (open sheet: {states.reference_states})")
     print(f"lowest energy    {float(states.energies.min()):.4f} kcal/mol, {len(ground)} pose(s)")
     for i in ground[:5].tolist():
         print("  pose           ", " ".join(f"{s}({r},{c})" for s, (r, c) in zip(ligand.label, states.cells[i].tolist())))
     print(f"at {a.temperature:g} K (kcal/mol)")
     for name, value in (("lnQ", b.lnQ), ("F", b.F), ("U", b.U), ("-TS", -b.T * b.S),
-                        ("dF bind", b.dF), ("dU bind", b.dU), ("-TdS bind", b.minus_TdS)):
+                        ("dF bind", b.dF), ("dU bind", b.dU), ("-TdS bind", b.minus_TdS), ("U unbound", b.U_ref)):
         print(f"  {name:<10} {float(value):12.6f}")
 
     run = None

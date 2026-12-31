@@ -9,11 +9,11 @@ from matplotlib.colors import ListedColormap
 from matplotlib.patches import Circle, Rectangle
 
 from .anneal import AnnealResult
-from .lattice import EMPTY, WALL
+from .lattice import EMPTY, WALL, WATER
 from .scan import Microstates
 from .thermo import binding_thermodynamics, density_of_states, thermodynamics
 
-BLUE, RED, DARK, ORANGE = "#2166AC", "#B2182B", "#4D4D4D", "#C75B12"
+BLUE, RED, DARK, ORANGE, TEAL = "#2166AC", "#B2182B", "#4D4D4D", "#C75B12", "#0B7A75"
 _STYLE = {"font.size": 9, "axes.titlesize": 9, "axes.spines.top": False, "axes.spines.right": False}
 _SITE = {0: (DARK, "H"), 1: (BLUE, "+"), 2: (RED, "\N{MINUS SIGN}")}
 _STATE = {WALL: ("#9A9A9A", ""), 2: ("#A9C9E6", "+"), -2: ("#EFB3AE", "\N{MINUS SIGN}")}
@@ -35,7 +35,9 @@ def draw_lattice(ax, states: Microstates, values=None, cmap="viridis", label=Non
         ax.imshow(torch.zeros(h, w), cmap=ListedColormap(["white"]))
     for r, row in enumerate(states.lattice.grid.tolist()):
         for c, state in enumerate(row):
-            if state != EMPTY:
+            if state == WATER:
+                ax.text(c - 0.3, r - 0.18, "w", ha="center", va="center", color=TEAL, fontsize=6)
+            elif state != EMPTY:
                 color, sign = _STATE[state]
                 ax.add_patch(Rectangle((c - 0.5, r - 0.5), 1, 1, fc=color, ec="white", lw=0.5))
                 ax.text(c, r, sign, ha="center", va="center")

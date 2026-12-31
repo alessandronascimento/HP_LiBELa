@@ -5,7 +5,8 @@
     Cv   = (<E^2> - <E>^2) / (R T^2)
 
 Binding quantities are differences from the same ligand on an open sheet of the same
-size where nothing blocks or attracts it: Q_ref = number of placements, U_ref = 0.
+size where nothing blocks it. Without solvent, Q_ref = number of placements and U_ref = 0.
+With solvent the sheet is all water, so U_ref is the energy of the ligand's water contacts.
 """
 
 from __future__ import annotations
@@ -34,19 +35,20 @@ class Thermo:
 
 @dataclass(frozen=True)
 class BindingThermo(Thermo):
-    """Adds the differences from the open sheet, and K = Q / Q_ref."""
+    """Adds the differences from the open sheet, K = Q / Q_ref, and the unbound U."""
 
     dF: torch.Tensor
     dU: torch.Tensor
     dS: torch.Tensor
     K: torch.Tensor
+    U_ref: torch.Tensor
 
     @property
     def minus_TdS(self) -> torch.Tensor:
         return -self.T * self.dS
 
     def to_csv(self, path) -> None:
-        names = ["T", "lnQ", "F", "U", "S", "Cv", "dF", "dU", "dS", "minus_TdS", "K"]
+        names = ["T", "lnQ", "F", "U", "S", "Cv", "dF", "dU", "dS", "minus_TdS", "K", "U_ref"]
         columns = [getattr(self, name).tolist() for name in names]
         with open(path, "w") as out:
             out.write(",".join(names) + "\n")
@@ -82,13 +84,15 @@ def binding_thermodynamics(
     states: Microstates, temperatures, gas_constant: float = R_CODATA
 ) -> BindingThermo:
     t = thermodynamics(states.energies, temperatures, gas_constant=gas_constant)
-    ln_ref = torch.tensor(float(states.reference_states), dtype=torch.float64).log()
+    levels, g = states.reference_levels
+    ref = thermodynamics(levels, temperatures, g, gas_constant)
     return BindingThermo(
         **vars(t),
-        dF=t.F + gas_constant * t.T * ln_ref,
-        dU=t.U,
-        dS=t.S - gas_constant * ln_ref,
-        K=torch.exp(t.lnQ - ln_ref),
+        dF=t.F - ref.F,
+        dU=t.U - ref.U,
+        dS=t.S - ref.S,
+        K=torch.exp(t.lnQ - ref.lnQ),
+        U_ref=ref.U,
     )
 
 
@@ -102,10 +106,12 @@ def parameter_scan(
     states: Microstates, temperatures, epsilons, alphas, gas_constant: float = R_CODATA
 ) -> Thermo:
     """Thermodynamics on a grid (epsilon, alpha, T), from the one scan already done.
+    omega stays at the value of `states.model`.
     Microstates with the same contact counts are merged first."""
     combos, g = torch.unique(states.contacts, dim=0, return_counts=True)
     eps = torch.atleast_1d(torch.as_tensor(epsilons, dtype=torch.float64))
     alp = torch.atleast_1d(torch.as_tensor(alphas, dtype=torch.float64))
     eps, alp = torch.meshgrid(eps, alp, indexing="ij")
-    coefficients = torch.stack([eps, alp * eps, torch.full_like(eps, states.model.like_charge)], -1)
+    like = torch.full_like(eps, states.model.like_charge)
+    coefficients = torch.stack([eps, alp * eps, like, states.model.omega * eps], -1)
     return thermodynamics(coefficients @ combos.double().T, temperatures, g, gas_constant)

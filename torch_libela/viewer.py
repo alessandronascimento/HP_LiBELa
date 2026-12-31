@@ -32,6 +32,8 @@ def viewer_page(
         "alpha": model.alpha,
         "like": model.like_charge,
         "sites": model.sites,
+        "omega": model.omega,
+        "receptorWater": model.receptor_water,
         "kernels": {
             "contact": EnergyModel(neighbours=model.neighbours).kernel.tolist(),
             "overlap": EnergyModel(sites="overlap").kernel.tolist(),

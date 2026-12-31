@@ -1,7 +1,7 @@
-# HP-LiBELa
+# torch-LiBELa
 
 [![tests](https://github.com/alessandronascimento/HP_LiBELa/actions/workflows/tests.yml/badge.svg)](https://github.com/alessandronascimento/HP_LiBELa/actions/workflows/tests.yml)
-[![Open the interactive notebook in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/alessandronascimento/HP_LiBELa/blob/master/notebooks/interactive_explorer.ipynb)
+[![Open the interactive notebook in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/alessandronascimento/HP_LiBELa/blob/main/notebooks/interactive_explorer.ipynb)
 
 Exact binding thermodynamics of a three-site ligand on a 2D lattice receptor, in PyTorch.
 A rewrite of the C++ draft by A. S. Nascimento (IFSC/USP).
@@ -14,11 +14,11 @@ energy model shows whether a guided search finds the same minimum.
 
 ## Install
 
-    pip install git+https://github.com/alessandronascimento/torch-LiBELa
+    pip install git+https://github.com/alessandronascimento/HP_LiBELa
 
 needs Python 3.10 or later and installs torch, numpy and matplotlib. To work on the code:
 
-    git clone https://github.com/alessandronascimento/torch-LiBELa
+    git clone https://github.com/alessandronascimento/HP_LiBELa
     cd torch-LiBELa
     pip install -e ".[dev]"  # adds pytest and ruff
     pytest                   # under a minute on a laptop CPU
@@ -42,7 +42,7 @@ import torch_libela as tl
 
 lattice = tl.Lattice.from_file("lattices/default.lattice")
 ligand = tl.Ligand("H+-")                          # or [0, 2, -2], as in the draft
-model = tl.EnergyModel(epsilon=-0.5, alpha=3.0)    # kcal/mol
+model = tl.EnergyModel(epsilon=-0.5, alpha=3.0)    # kcal/mol; add omega=0.2 for solvent
 states = tl.scan(lattice, ligand, model)           # every pose; device="cuda" also works
 
 b = tl.binding_thermodynamics(states, 300.0)
@@ -62,7 +62,22 @@ the receptor, the ligand, the energies or the temperature, and it anneals live.
     ...
 
 Rows and columns, then the states: `0` empty, `1` occupied and hydrophobic, `2` positive,
-`-2` negative. `#` starts a comment.
+`-2` negative, `3` empty and filled with water. `#` starts a comment.
+
+## Solvent
+
+Water cells (`3`) attract the ligand's charged sites with energy ωε per contact and are displaced by the ligand.
+The unbound ligand is in bulk water, and the receptor's charges attract water too, so binding includes
+the cost of desolvating both sides. `0` is then a dry cell.
+
+```python
+wet = lattice.solvated()                       # water in every empty cell
+model = tl.EnergyModel(omega=0.2)              # omega = 0 (default) is the model without solvent
+b = tl.binding_thermodynamics(tl.scan(wet, ligand, model), 300.0)
+```
+
+On the command line, a lattice with water cells uses ω = 0.2 unless `--omega` says otherwise.
+[docs/MODEL.md](docs/MODEL.md#solvent) has the rules, the options and what they imply.
 
 ## Layout
 
