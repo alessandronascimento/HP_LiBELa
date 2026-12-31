@@ -1,11 +1,10 @@
 # HP-LiBELa
 
 [![tests](https://github.com/alessandronascimento/HP_LiBELa/actions/workflows/tests.yml/badge.svg)](https://github.com/alessandronascimento/HP_LiBELa/actions/workflows/tests.yml)
-[![Open the interactive notebook in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/alessandronascimento/HP_LiBELa/blob/main/notebooks/interactive_explorer.ipynb)
+[![Open the interactive notebook in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/alessandronascimento/HP_LiBELa/blob/master/notebooks/interactive_explorer.ipynb)
 
 Exact binding thermodynamics of a three-site ligand on a 2D lattice receptor, in PyTorch.
-A rewrite of [HP_LiBELa](https://github.com/alessandronascimento/HP_LiBELa), the C++ draft by
-A. S. Nascimento (IFSC/USP).
+A rewrite of the C++ draft by A. S. Nascimento (IFSC/USP).
 
 The program places the ligand in every rotational and translational state, sums the
 partition function, and derives F, U, S and Cv from it. Simulated annealing on the same
