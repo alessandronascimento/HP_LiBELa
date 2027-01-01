@@ -1,7 +1,7 @@
 """The energy model, written as contact counts times energy parameters.
 
     E(pose) = epsilon * n_hydrophobic + alpha * epsilon * n_opposite + like_charge * n_like
-              + omega * epsilon * n_water
+              + omega * epsilon * n_charge_water - eta * epsilon * n_hydrophobic_water
 
 The counts are integers that depend only on geometry. The parameters enter
 linearly afterwards, so one scan of the lattice serves every (epsilon, alpha, T).
@@ -16,7 +16,8 @@ import torch
 from .lattice import EMPTY, NEGATIVE, POSITIVE, WALL, WATER
 from .ligand import HYDROPHOBIC, MINUS, PLUS
 
-N_TERMS = 4  # hydrophobic, opposite charges, like charges, water
+N_TERMS = 5  # hydrophobic, opposite charges, like charges, charge-water, hydrophobic-water
+CHARGE_WATER, GREASE_WATER = 3, 4
 
 
 @dataclass(frozen=True)
@@ -30,26 +31,30 @@ class EnergyModel:
       "overlap"  only state 1 blocks. The ligand sits on 0 (empty, hydrophobic), 2 and -2
                  (empty, charged) and gains energy from the cells it covers.
 
-    `neighbours` is "moore" (8 cells, diagonals weigh the same; the draft's choice) or
-    "von_neumann" (4 cells). It applies to "contact" only.
-    `like_charge` is the energy of a like-charge pair. The draft has none (0).
+    `neighbours` is "von_neumann" (4 cells, default) or "moore" (8 cells, diagonals weigh the
+    same; the C++ draft's choice). It applies to "contact" only.
+    `like_charge` is the energy of a like-charge pair, in kcal/mol; positive repels.
 
-    Solvent. `omega` is the strength of a contact between a charged site and a water cell
-    (state 3), as a fraction of epsilon. Water does not block the ligand; a cell that the
-    ligand covers holds no water. Hydrophobic sites do not feel water. With "contact", the space
-    beyond the edge of the lattice counts as water. omega = 0 (default) is the model without
-    solvent, in which 3 and 0 are the same thing.
-    `receptor_water` (default) applies the same contact to the receptor's own charges: the ligand
-    pays omega * |epsilon| for each water contact that it takes from them. It has no effect
-    with "overlap", where the ligand sits on the charged cells.
+    Solvent, state 3. Two contacts with a water cell, as fractions of epsilon:
+      `omega`  a charged site gains omega * |epsilon|;
+      `eta`    a hydrophobic site pays eta * |epsilon|.
+    Water does not block the ligand; a cell that the ligand covers holds no water. With
+    "contact", the space beyond the edge of the lattice counts as water. State 0 is a dry cell:
+    nothing there attracts or repels. With omega = eta = 0, states 3 and 0 are the same thing.
+    `receptor_water` (default) applies both contacts to the receptor's own atoms (1, 2 and -2):
+    covering water next to a charge costs omega * |epsilon|, next to a hydrophobic atom it gains
+    eta * |epsilon|. It has no effect with "overlap".
+
+    `EnergyModel.draft()` is the C++ draft's model and the default of versions 0.1 and 0.2.
     """
 
     epsilon: float = -0.5
     alpha: float = 3.0
-    like_charge: float = 0.0
+    like_charge: float = 1.5
     sites: str = "contact"
-    neighbours: str = "moore"
-    omega: float = 0.0
+    neighbours: str = "von_neumann"
+    omega: float = 0.1
+    eta: float = 0.5
     receptor_water: bool = True
 
     def __post_init__(self):
@@ -58,11 +63,22 @@ class EnergyModel:
         if self.neighbours not in ("moore", "von_neumann"):
             raise ValueError("neighbours must be 'moore' or 'von_neumann'")
 
+    @classmethod
+    def draft(cls, epsilon: float = -0.5, alpha: float = 3.0, **kwargs) -> EnergyModel:
+        """8 neighbours, no like-charge energy, no solvent, unless `kwargs` says otherwise."""
+        old = {"like_charge": 0.0, "neighbours": "moore", "omega": 0.0, "eta": 0.0}
+        return cls(epsilon, alpha, **(old | kwargs))
+
+    @property
+    def has_solvent(self) -> bool:
+        return self.omega != 0 or self.eta != 0
+
     @property
     def coefficients(self) -> torch.Tensor:
         """Energy per count, in the order of the terms."""
         return torch.tensor(
-            [self.epsilon, self.alpha * self.epsilon, self.like_charge, self.omega * self.epsilon],
+            [self.epsilon, self.alpha * self.epsilon, self.like_charge,
+             self.omega * self.epsilon, -self.eta * self.epsilon],
             dtype=torch.float64,
         )
 
@@ -91,6 +107,7 @@ class EnergyModel:
             (1, MINUS, POSITIVE),
             (2, PLUS, POSITIVE),
             (2, MINUS, NEGATIVE),
-            (3, PLUS, WATER),
-            (3, MINUS, WATER),
+            (CHARGE_WATER, PLUS, WATER),
+            (CHARGE_WATER, MINUS, WATER),
+            (GREASE_WATER, HYDROPHOBIC, WATER),
         )

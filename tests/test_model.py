@@ -14,6 +14,7 @@ import torch_libela as tl
 ROOT = Path(__file__).parent.parent
 CPP = json.loads((Path(__file__).parent / "data/cpp_draft.json").read_text())
 NAMES = sorted(CPP)
+DRAFT = tl.EnergyModel.draft()
 
 
 def load(name):
@@ -64,7 +65,7 @@ def as_dict(ms):
 @pytest.mark.parametrize("name", NAMES)
 def test_every_pose_matches_cpp(name):
     cpp = {((a, b), (c, d), (e, f)): x for a, b, c, d, e, f, x in CPP[name]["poses"]}
-    ours = as_dict(tl.scan(load(name)))
+    ours = as_dict(tl.scan(load(name), model=DRAFT))
     assert ours.keys() == cpp.keys()
     assert all(abs(ours[k] - cpp[k]) < 1e-9 for k in cpp)
 
@@ -72,7 +73,7 @@ def test_every_pose_matches_cpp(name):
 @pytest.mark.parametrize("name", NAMES)
 def test_thermodynamics_match_cpp(name):
     for ref in CPP[name]["thermo"]:
-        ms = tl.scan(load(name), model=tl.EnergyModel(ref["epsilon"], ref["alpha"]))
+        ms = tl.scan(load(name), model=tl.EnergyModel.draft(ref["epsilon"], ref["alpha"]))
         t = tl.thermodynamics(ms.energies, ref["T"], gas_constant=tl.R_DRAFT)
         assert ms.n_states == ref["n"]
         for ours, key in ((ms.energies.min(), "lowest"), (t.F, "F"), (t.U, "U"), (t.S, "S")):
@@ -95,7 +96,7 @@ def test_brute_force_random_lattices(case):
         grid = states[torch.randint(len(states), (4, 6), generator=rng)]
         ms = tl.scan(
             tl.Lattice(grid), tl.Ligand(sites, case["shapes"]),
-            tl.EnergyModel(-0.4, 2.5, 0.7, case["mode"], case["near"]),
+            tl.EnergyModel(-0.4, 2.5, 0.7, case["mode"], case["near"], omega=0, eta=0),
         )
         expected = brute_force(grid.tolist(), sites, eps=-0.4, alpha=2.5, like=0.7, **case)
         ours = as_dict(ms)
@@ -105,16 +106,16 @@ def test_brute_force_random_lattices(case):
 
 def test_reference_sheet():
     for shapes in ("triangle", "chain"):
-        ms = tl.scan(tl.Lattice.empty(5, 7), tl.Ligand("H+-", shapes))
+        ms = tl.scan(tl.Lattice.empty(5, 7), tl.Ligand("H+-", shapes), DRAFT)
         assert ms.reference_states == ms.n_states
         b = tl.binding_thermodynamics(ms, [100, 300])
         for value in (b.dF, b.dU, b.dS):
             assert value.abs().max() < 1e-12
-    assert tl.scan(tl.Lattice.empty(8, 8)).n_states == 1176  # 49 blocks x 4 triangles x 6
+    assert tl.scan(tl.Lattice.bulk_water(8, 8)).n_states == 1176  # 49 blocks x 4 triangles x 6
 
 
 def test_thermodynamic_identities():
-    ms = tl.scan(load("default"))
+    ms = tl.scan(load("default"), model=DRAFT)
     T = torch.linspace(50, 2000, 40, dtype=torch.float64, requires_grad=True)
     t = tl.thermodynamics(ms.energies, T)
     (dlnQ,) = torch.autograd.grad(t.lnQ.sum(), T, retain_graph=True)
@@ -126,7 +127,7 @@ def test_thermodynamic_identities():
 
 
 def test_limits():
-    ms = tl.scan(load("two_sites"))
+    ms = tl.scan(load("two_sites"), model=DRAFT)
     _, g = tl.density_of_states(ms)
     cold = tl.thermodynamics(ms.energies, 1.0)
     hot = tl.thermodynamics(ms.energies, 1e9)
@@ -138,11 +139,11 @@ def test_limits():
 
 def test_parameter_scan_equals_separate_scans():
     lattice = load("big_pocket")
-    grid = tl.parameter_scan(tl.scan(lattice), [200, 600], [-0.3, -0.5], [-1, 0, 3])
+    grid = tl.parameter_scan(tl.scan(lattice, model=DRAFT), [200, 600], [-0.3, -0.5], [-1, 0, 3])
     assert grid.F.shape == (2, 3, 2)
     for i, eps in enumerate((-0.3, -0.5)):
         for j, alpha in enumerate((-1, 0, 3)):
-            ms = tl.scan(lattice, model=tl.EnergyModel(eps, alpha))
+            ms = tl.scan(lattice, model=tl.EnergyModel.draft(eps, alpha))
             one = tl.thermodynamics(ms.energies, [200, 600])
             for key in ("F", "U", "S", "Cv"):
                 assert torch.allclose(getattr(grid, key)[i, j], getattr(one, key), atol=1e-12)
@@ -150,15 +151,15 @@ def test_parameter_scan_equals_separate_scans():
 
 def test_batch_equals_single():
     grids = torch.stack([load(n).grid for n in NAMES])
-    counts, valid = tl.pose_counts(grids, tl.Ligand(), tl.EnergyModel())
+    counts, valid = tl.pose_counts(grids, tl.Ligand(), DRAFT)
     for i, name in enumerate(NAMES):
-        ms = tl.scan(load(name))
+        ms = tl.scan(load(name), model=DRAFT)
         assert torch.equal(valid[i], ms.valid)
         assert torch.equal(counts[i][:, valid[i]], ms.counts[:, ms.valid])
 
 
 def test_maps_and_cost_vector():
-    ms = tl.scan(load("default"))
+    ms = tl.scan(load("default"), model=DRAFT)
     occ = ms.occupancy(300)
     assert torch.allclose(occ.sum((1, 2)), torch.ones(3, dtype=torch.float64))
     assert occ[:, load("default").grid != 0].abs().max() == 0

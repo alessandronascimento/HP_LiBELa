@@ -2,70 +2,95 @@
 
 ## Energy
 
-    E = ε n_hydrophobic + α ε n_opposite + ε_like n_like + ω ε n_water
+    E = ε n_hydrophobic + α ε n_opposite + ε_like n_like + ω ε n_charge_water - η ε n_hydrophobic_water
 
-A ligand site feels the 8 cells around it (diagonals weigh the same). `n_hydrophobic` counts
-H sites next to state 1, `n_opposite` counts charged sites next to the opposite charge, and
-`n_like` counts like charges. The draft has no like-charge term, so `ε_like` is 0 by default.
-`n_water` is the solvent term described next; ω is 0 by default, which is the draft's model.
+A ligand site feels the 4 cells beside it (`"von_neumann"`). `n_hydrophobic` counts H sites next to state 1, `n_opposite`
+charged sites next to the opposite charge, and `n_like` like charges. The last two terms are the solvent.
+
+| Parameter | Default in 0.3.0 | Defaults of 0.1 and 0.2, `EnergyModel.draft()` |
+|---|---|---|
+| ε, `epsilon` | -0.5 kcal/mol | -0.5 kcal/mol |
+| α, `alpha` | 3 | 3 |
+| ε_like, `like_charge` | 1.5 kcal/mol (repels) | 0 |
+| `neighbours` | 4, `"von_neumann"` | 8, `"moore"` |
+| ω, `omega` | 0.1 | 0 |
+| η, `eta` | 0.5 | 0 |
+
+The tests and tables below that compare with the C++ draft use `EnergyModel.draft()`.
 
 ## Solvent
 
 State 3 is an empty cell that holds water. The rules proposed by A. S. Nascimento:
 
 - water does not block the ligand, which displaces it;
-- a hydrophobic ligand site gains nothing from water;
-- a charged ligand site has a weak attraction to water: ω ε per contact, with ω < 1 < α;
-- the unbound ligand is in water, and state 0 is now a dry, solvent-free cell.
+- a charged site has a weak attraction to water: it gains ω|ε| per contact;
+- a hydrophobic site pays η|ε| per contact with water (new in 0.3.0);
+- both terms hold for the ligand and for the receptor;
+- the unbound ligand is in water, and state 0 is a dry, solvent-free cell.
 
 Rules added to make this a complete model:
 
-- **Contacts are counted after displacement.** A cell that the ligand covers holds no water, so a site
-  does not count water under its own neighbour. In the triangle each site touches the other two, so
-  a charged site in bulk water has 8 - 2 = 6 water contacts.
-- **The reference is the ligand in bulk water**, on an open sheet of the receptor's size. For `H+-`
-  its energy is U_ref = 12 ω ε, and ΔU = U - U_ref contains the price of desolvation. For the chain, U_ref is a
-  thermal average over shapes.
+- **Contacts are counted after displacement.** A cell that the ligand covers holds no water, so a ligand site is
+  hidden from water on the sides where it touches another ligand site. With 4 neighbours the three sites form an L: the
+  corner touches both others and keeps 2 water contacts in bulk, each end keeps 3.
+- **The reference is the ligand in bulk water**, on an open sheet of the receptor's size. Its energy depends on
+  which site is at the corner, so U_ref is a thermal average and `reference_levels` lists every level.
+- **The receptor is counted as a change.** Covering a water cell removes its contacts with the receptor atoms around it.
+  Each one costs ω|ε| at a charge and gains η|ε| at a hydrophobic atom (state 1). The energy of the bare receptor in
+  water is the zero. `receptor_water=False` leaves the receptor out.
 - **Water lies beyond the edge of the lattice.** A sheet of only water then has ΔF = ΔU = ΔS = 0 exactly.
   The ligand still cannot leave the lattice.
-- **Both sides lose water** (chosen by A. S. Nascimento). The receptor's charges attract water with the same ω, so the
-  ligand also pays ω|ε| for each water contact that it takes from them. No new parameter.
-  `receptor_water=False` counts only the water that the ligand loses.
 
-With `sites="overlap"` a charged site gains ω ε from the water cell it covers, and has no neighbours to count.
+With `sites="overlap"` a site feels only the water cell it covers.
+
+### 0 is not water
+
+A file with 0 around the receptor describes a receptor in a dry space, where no solvent term acts except at the edge of the
+lattice. `lattice.solvated()` turns 0 into 3. The command line and the interactive page do this by themselves when a file has no
+water cell and solvent is on (`--dry` and "Remove water" prevent it). In Python, `scan` gives a warning instead. In a file with some
+water cells, 0 always stays dry.
 
 ### What the solvent does
 
-In a receptor whose empty cells are all wet, solvent changes nothing but the pair energies. With
-w = ω|ε|, energies measured from the unbound ligand are exactly those of the solvent-free model with
+In a receptor whose empty cells are all wet, solvent changes nothing but the pair energies. Each contact takes one water
+contact from both partners. With w = ω|ε| and h = η|ε|, energies measured from the unbound ligand in the same state are exactly
 
-| Contact | No solvent | Solvent, ligand side only | Solvent, both sides (default) |
+| Contact | Without solvent | With solvent | Defaults (kcal/mol) |
 |---|---|---|---|
-| hydrophobic site, state 1 | ε | ε | ε |
-| charged site, state 1 | 0 | +w | +w |
-| opposite charges | αε | αε + w | αε + 2w |
-| like charges | ε_like | ε_like + w | ε_like + 2w |
-| hydrophobic site, receptor charge | 0 | 0 | +w |
+| hydrophobic site, state 1 | ε | ε - 2h | -1.0 |
+| opposite charges | αε | αε + 2w | -1.4 |
+| like charges | ε_like | ε_like + 2w | 1.6 |
+| charged site, state 1 | 0 | w - h | -0.2 |
+| hydrophobic site, receptor charge | 0 | w - h | -0.2 |
 
-This is the usual exchange form of lattice contact energies. Three consequences:
+This is the usual exchange form of lattice contact energies. Consequences:
 
-1. An ion pair is worth forming in water only if ω < α/2 (ω < α if only the ligand loses water).
-2. Like charges now cost something even with ε_like = 0, but only because of lost water.
-3. **State 0 is what makes the solvent more than a change of parameters.** A dry cell next to a charged site costs w and
-   gives nothing back, so a dry pocket penalises charges that a wet pocket does not.
+1. η strengthens hydrophobic contacts, and that is what buries H. ε is then the direct attraction and 2h the part due to water.
+2. With η > ω, a charge next to a hydrophobic wall is slightly attractive, because covering the wall pays more than
+   the charge loses. Use ω ≥ η to avoid it.
+3. An ion pair is worth forming in water only if ω < α/2.
+4. State 0 makes the solvent more than a change of parameters. Next to a dry cell a charge loses w and a hydrophobic site escapes h
+   with nothing in return.
+
+### Why η was added, and its value
+
+`lattices/globular_receptor.lattice` is a globular protein with a hydrophobic core and charges on its surface. In water, with the
+defaults but η = 0, the best poses of `H+-` pair both charges and leave H without any contact with the wall. With η the best poses pair
+one charge and put H against two wall atoms. On this receptor the change comes at η + 2ω > 0.5, so at η > 0.3 for ω = 0.1.
+
+The default η = 0.5 is past that point, and gives a hydrophobic contact of -1.0 kcal/mol in water. For scale, burying one -CH2- group
+stabilises proteins by 1.1 ± 0.5 kcal/mol on average (Pace et al. 2011, [doi:10.1016/j.jmb.2011.02.053](https://doi.org/10.1016/j.jmb.2011.02.053)).
+A lattice contact is not a -CH2- group, so this is an order of magnitude and not a fit. Report results over a range of ω and η.
 
 ### What it leaves out
 
-- Water-water contacts, and any free energy for releasing water from a hydrophobic wall. In this model ε already
-  stands for the hydrophobic effect, which is that release. A separate term would count it twice.
-- Entropy of the water. ω ε is an energy that does not depend on temperature, so ΔU and ΔS are those of the model.
-  Only ΔF should be compared with experiment, and only for trends.
-- ω is not fitted to anything. Report results over a range of ω.
+- Water-water contacts, and contacts between sites of the ligand.
+- Entropy of the water. ω and η do not depend on temperature, so ΔU and ΔS are those of the model, while the real hydrophobic effect
+  near room temperature is largely entropic. Compare only trends in ΔF with experiment.
 
 ## Choices that change the science
 
-The study uses the draft's model, which is the default throughout. The alternatives are kept because
-each is one argument and a publication should say how much the results depend on them.
+The receptor and the ligand are the draft's. The alternatives are kept because each is one argument and a publication should say how much the results depend on them.
 
 1. **Can the ligand sit on a charged receptor site?** In the draft and its notebook, 2 and -2 are
    occupied receptor atoms, felt by contact (`sites="contact"`, the default). With
@@ -76,8 +101,9 @@ each is one argument and a publication should say how much the results depend on
    block in any order: 24 states per position (4 triangles x 6 orders). Two "bonded" sites can then
    be diagonal neighbours, and a straight ligand is impossible. `shapes="chain"` is a true
    chain with unit bonds, bent or straight: 12 states per position.
-3. **Neighbours**: 8 (`"moore"`, draft) or 4 (`"von_neumann"`).
-4. **Like charges** cost nothing by default, so a + next to a + is as good as a + next to nothing.
+3. **Neighbours**: 4 (`"von_neumann"`, default since 0.3.0) or 8 (`"moore"`, draft). With 4, two sites of the triangle that
+   are diagonal to each other do not touch.
+4. **Like charges** repel by default since 0.3.0. In the draft they cost nothing.
 5. **ε does not depend on temperature.** The hydrophobic effect is then purely energetic here, while
    in water near room temperature it is largely entropic. ΔU and ΔS describe the model, not water.
 
@@ -90,8 +116,8 @@ With microstates i (each labelled placement counted once):
 No numerical derivative is taken. R = 8.314462618/4184 kcal/(mol K).
 
 **Binding** quantities are differences from the same ligand on an open sheet with the size of the
-receptor lattice, where nothing blocks or attracts it: Q_ref is the number of placements and
-U_ref = 0. This is the draft's reference, except that the draft always uses 8 x 8.
+receptor lattice, where nothing blocks it. Without solvent Q_ref is the number of placements and
+U_ref = 0. This is the draft's reference, except that the draft always uses 8 x 8. With solvent, see above.
 
 - ΔF depends on the sheet's area, as any binding free energy depends on the standard
   concentration. Compare receptors only at equal lattice size, or convert to a stated standard
@@ -125,7 +151,7 @@ receptors (`pose_counts`), parameter scans, GPUs and shorter code. No GPU was av
 ## Simulated annealing
 
 Metropolis sampling with symmetric moves (shift, pivot, jump), cooled geometrically from 1000 to
-50 K. The chains never see the list of poses. 2000 chains, default energies, 40 temperatures:
+50 K. The chains never see the list of poses. 2000 chains, `EnergyModel.draft()`, 40 temperatures:
 
 | Lattice | Exact minimum (poses) | 200 steps | 2000 steps | 20000 steps | 20000, no jumps |
 |---|---|---|---|---|---|
@@ -158,10 +184,11 @@ For the solvent, `tests/test_solvent.py` checks:
 
 - every pose on random receptors with states 0, 1, 2, -2 and 3 against plain loops that write the ligand over the
   water and then count all contacts;
-- ω = 0 gives the solvent-free energies bit for bit, on all five lattices;
+- ω = η = 0 gives the solvent-free energies bit for bit, on all five lattices;
 - a sheet of water binds nothing, and a hydrophobic ligand feels ω only through the receptor's charges;
+- on the globular receptor, H touches no wall atom in the best poses with η = 0 and two with the defaults;
 - the pair energies in the table above, pose by pose;
-- annealing with solvent against exact Boltzmann probabilities (chi-square, 20000 chains);
+- annealing with solvent against exact Boltzmann probabilities (chi-square, 40000 chains);
 - ΔS = -d(ΔF)/dT by automatic differentiation, with a reference that has several energy levels.
 
 ## What differs from the C++ draft
@@ -203,8 +230,8 @@ Nothing quantum is implemented or tested yet. The code is arranged so that the n
   Σ φ_a(r) x[a, r], where φ is what `scan.site_fields` gives. The constraints are quadratic: one cell per site,
   and for the triangle every pair of sites in different, touching cells (three mutually touching cells
   always lie in one 2 x 2 block). The problem is therefore an exact QUBO, with no list of poses. The default
-  lattice has 31 free cells, so 93 qubits: too many for a full state vector. The solvent keeps this form: in the
-  triangle all sites touch, so the correction for covered water is linear as well.
+  lattice has 31 free cells, so 93 qubits: too many for a full state vector. With solvent, the
+  correction for water under a neighbouring ligand site is a term between pairs of sites, so the problem stays a QUBO.
 
 A search finds the ground state. The partition function needs thermal averages, which is a separate and
 harder quantum task. Decide which one the project is about.

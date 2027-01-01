@@ -106,12 +106,13 @@ def parameter_scan(
     states: Microstates, temperatures, epsilons, alphas, gas_constant: float = R_CODATA
 ) -> Thermo:
     """Thermodynamics on a grid (epsilon, alpha, T), from the one scan already done.
-    omega stays at the value of `states.model`.
+    The like-charge energy, omega and eta stay at the values of `states.model`.
     Microstates with the same contact counts are merged first."""
     combos, g = torch.unique(states.contacts, dim=0, return_counts=True)
     eps = torch.atleast_1d(torch.as_tensor(epsilons, dtype=torch.float64))
     alp = torch.atleast_1d(torch.as_tensor(alphas, dtype=torch.float64))
     eps, alp = torch.meshgrid(eps, alp, indexing="ij")
     like = torch.full_like(eps, states.model.like_charge)
-    coefficients = torch.stack([eps, alp * eps, like, states.model.omega * eps], -1)
+    water = (states.model.omega * eps, -states.model.eta * eps)
+    coefficients = torch.stack([eps, alp * eps, like, *water], -1)
     return thermodynamics(coefficients @ combos.double().T, temperatures, g, gas_constant)

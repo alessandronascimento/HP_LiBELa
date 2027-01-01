@@ -53,12 +53,14 @@ text{font-family:Inter,system-ui,sans-serif}
  <label for="eps">Contact energy ε (kcal/mol) <b id="oeps"></b><input id="eps" type="range" min="-2" max="0" step="0.05"></label>
  <label for="alp">Charge factor α <b id="oalp"></b><input id="alp" type="range" min="-4" max="6" step="0.1"></label>
  <label for="like">Like-charge energy (kcal/mol) <b id="olike"></b><input id="like" type="range" min="0" max="3" step="0.1"></label>
- <label for="omega">Water contact ω (fraction of ε, 0 = no solvent) <b id="oomega"></b><input id="omega" type="range" min="0" max="1.5" step="0.05"></label>
+ <label for="omega">Water gain of a charge ω (fraction of ε) <b id="oomega"></b><input id="omega" type="range" min="0" max="1.5" step="0.05"></label>
+ <label for="eta">Water penalty of a hydrophobic site η (fraction of ε) <b id="oeta"></b><input id="eta" type="range" min="0" max="1.5" step="0.05"></label>
  <div class="row"><button id="wet">Fill empty cells with water</button><button id="dry">Remove water</button>
- <label for="recw">Water on receptor charges<select id="recw"><option value="0">Not counted</option><option value="1">Counted when displaced</option></select></label></div>
+ <label for="recw">Water on the receptor<select id="recw"><option value="0">Not counted</option><option value="1">Counted when displaced</option></select></label></div>
  <div class="row"><label for="a0">Site 1<select id="a0"></select></label><label for="a1">Site 2<select id="a1"></select></label><label for="a2">Site 3<select id="a2"></select></label></div>
  <div class="row"><label for="shape">Ligand shapes<select id="shape"><option value="triangle">Triangle (C++ draft)</option><option value="chain">Chain, bent or straight</option></select></label>
- <label for="site">Charged receptor sites<select id="site"><option value="contact">Occupied, felt by contact</option><option value="overlap">Empty, ligand sits on them</option></select></label></div>
+ <label for="site">Charged receptor sites<select id="site"><option value="contact">Occupied, felt by contact</option><option value="overlap">Empty, ligand sits on them</option></select></label>
+ <label for="near">Neighbours<select id="near"><option value="von_neumann">4, sides only</option><option value="moore">8, with diagonals (C++ draft)</option></select></label></div>
  </section>
  <section><h2>Simulated annealing, live</h2>
  <div class="row"><button class="go" id="run">Start cooling</button><button id="best">Show lowest pose</button>
@@ -72,11 +74,12 @@ text{font-family:Inter,system-ui,sans-serif}
 /* Model. Mirrors scan.py and thermo.py; checked against them in tests/test_viewer.py. */
 const CFG = /*CONFIG*/null;
 const TYPES = "H+-";
-const charged = t => t !== 0, near = (m, a, b) => Math.abs(a) <= 1 && Math.abs(b) <= 1 && CFG.kernels[m.sites][a + 1][b + 1] > 0;
+const kernel = m => CFG.kernels[m.sites === "overlap" ? "overlap" : m.near], solvent = (m, t) => t === 0 ? -m.eta * m.eps : m.omega * m.eps; // per water contact
+const touch = (m, a, b) => Math.abs(a) <= 1 && Math.abs(b) <= 1 && kernel(m)[a + 1][b + 1] > 0;
 function siteFields(m) { // energy of one ligand site of each type in each cell; Infinity if blocked
-  const g = m.grid, H = g.length, W = g[0].length, k = CFG.kernels[m.sites], grease = m.sites === "contact" ? 1 : 0;
-  const wet = m.omega * m.eps, contact = m.sites === "contact";
-  const pair = (t, s) => s === 3 ? (charged(t) ? wet : 0) : t === 0 ? (s === grease ? m.eps : 0) : Math.abs(s) !== 2 ? 0 : (t === 1) === (s > 0) ? m.like : m.alp * m.eps;
+  const g = m.grid, H = g.length, W = g[0].length, k = kernel(m), grease = m.sites === "contact" ? 1 : 0;
+  const contact = m.sites === "contact";
+  const pair = (t, s) => s === 3 ? solvent(m, t) : t === 0 ? (s === grease ? m.eps : 0) : Math.abs(s) !== 2 ? 0 : (t === 1) === (s > 0) ? m.like : m.alp * m.eps;
   return [0, 1, 2].map(t => g.map((row, r) => row.map((s, c) => {
     if (m.sites === "contact" ? s !== 0 && s !== 3 : s === 1) return Infinity;
     let e = 0;
@@ -84,18 +87,19 @@ function siteFields(m) { // energy of one ligand site of each type in each cell;
       if (k[i + 1][j + 1]) { // beyond the edge there is water
         const q = r + i >= 0 && r + i < H && c + j >= 0 && c + j < W ? g[r + i][c + j] : 3;
         e += pair(t, q);
-        if (contact && m.recw && s === 3 && Math.abs(q) === 2) e -= wet; // taken from a receptor charge
+        if (contact && m.recw && s === 3 && q !== 0 && q !== 3) e -= solvent(m, q === 1 ? 0 : 1); // taken from a receptor atom
       }
     return e;
   })));
 }
 function scan(m) {
   const H = m.grid.length, W = m.grid[0].length, f = siteFields(m), off = CFG.offsets[m.shapes], types = [...m.ligand].map(x => TYPES.indexOf(x));
-  const wet = m.omega * m.eps, pairs = off.map(q => q.map((b, j) => q.filter((a, i) => i !== j && charged(types[i]) && near(m, a[0] - b[0], a[1] - b[1])).length));
-  const felt = types.filter(charged).length * CFG.kernels[m.sites].flat().reduce((a, b) => a + b, 0);
+  const own = types.map(t => solvent(m, t)); // water that a site would count under its neighbours in the ligand
+  const hidden = off.map(q => q.map(b => q.reduce((e, a, i) => e + (a !== b && touch(m, a[0] - b[0], a[1] - b[1]) ? own[i] : 0), 0)));
+  const felt = own.reduce((a, b) => a + b, 0) * kernel(m).flat().reduce((a, b) => a + b, 0);
   const energy = (o, r, c) => {
     let e = 0;
-    for (let a = 0; a < 3; a++) { const y = r + off[o][a][0], x = c + off[o][a][1]; if (y < 0 || y >= H || x < 0 || x >= W) return Infinity; e += f[types[a]][y][x]; if (wet && m.grid[y][x] === 3) e -= wet * pairs[o][a]; }
+    for (let a = 0; a < 3; a++) { const y = r + off[o][a][0], x = c + off[o][a][1]; if (y < 0 || y >= H || x < 0 || x >= W) return Infinity; e += f[types[a]][y][x]; if (m.grid[y][x] === 3) e -= hidden[o][a]; }
     return e;
   };
   const poses = [], unbound = []; // unbound: [energy, placements] per shape on an open sheet of water
@@ -103,7 +107,7 @@ function scan(m) {
   off.forEach((sites, o) => {
     const span = a => Math.max(...sites.map(s => s[a])) - Math.min(...sites.map(s => s[a]));
     const room = Math.max(0, H - span(0)) * Math.max(0, W - span(1));
-    ref += room; unbound.push([wet * (felt - pairs[o].reduce((a, b) => a + b, 0)), room]);
+    ref += room; unbound.push([felt - hidden[o].reduce((a, b) => a + b, 0), room]);
     for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) { const e = energy(o, r, c); if (e < Infinity) poses.push({ o, r, c, e }); }
   });
   return { H, W, off, poses, ref, unbound, energy, low: poses.reduce((a, p) => Math.min(a, p.e), Infinity) };
@@ -122,7 +126,7 @@ function cover(s, visit) { s.poses.forEach((p, i) => s.off[p.o].forEach(d => vis
 if (CFG) {
 const $ = i => document.getElementById(i), NS = "http://www.w3.org/2000/svg";
 const el = (n, a, t) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); if (t != null) e.textContent = t; return e; };
-const m = { grid: CFG.lattices[0].grid.map(r => [...r]), ligand: CFG.ligand, shapes: CFG.shapes, sites: CFG.sites, eps: CFG.epsilon, alp: CFG.alpha, like: CFG.like, omega: CFG.omega, recw: CFG.receptorWater, T: CFG.T };
+const m = { grid: CFG.lattices[0].grid.map(r => [...r]), ligand: CFG.ligand, shapes: CFG.shapes, sites: CFG.sites, eps: CFG.epsilon, alp: CFG.alpha, like: CFG.like, omega: CFG.omega, eta: CFG.eta, near: CFG.near, recw: CFG.receptorWater, T: CFG.T };
 let s, th, pose = null, sa = null, shown = "p", pick = 0;
 const f2 = x => (Math.abs(x) < 0.005 ? 0 : x).toFixed(2).replace("-", "−");
 const LAYER = { board: null };
@@ -132,12 +136,13 @@ $("lat").append(new Option("edited", "x")); $("lat").lastChild.hidden = true;
 for (const i of [0, 1, 2]) for (const [v, n] of [["H", "H, hydrophobic"], ["+", "+, positive"], ["-", "−, negative"]]) $("a" + i).append(new Option(n, v));
 
 function sync() {
-  for (const [id, k] of [["T", "T"], ["eps", "eps"], ["alp", "alp"], ["like", "like"], ["omega", "omega"]]) { $(id).value = m[k]; $("o" + id).textContent = k === "T" ? m[k] : f2(m[k]); }
+  for (const [id, k] of [["T", "T"], ["eps", "eps"], ["alp", "alp"], ["like", "like"], ["omega", "omega"], ["eta", "eta"]]) { $(id).value = m[k]; $("o" + id).textContent = k === "T" ? m[k] : f2(m[k]); }
   [0, 1, 2].forEach(i => $("a" + i).value = m.ligand[i]);
-  $("shape").value = m.shapes; $("site").value = m.sites; $("recw").value = +m.recw; $("recw").disabled = m.sites !== "contact"; $("map").value = shown; $("lat").value = pick; $("tt").textContent = m.T;
+  $("shape").value = m.shapes; $("site").value = m.sites; $("recw").value = +m.recw; $("near").value = m.near; $("recw").disabled = $("near").disabled = m.sites !== "contact"; $("map").value = shown; $("lat").value = pick; $("tt").textContent = m.T;
   $("text").value = `${m.grid.length} ${m.grid[0].length}\n` + m.grid.map(r => r.map(q => String(q).padStart(2)).join(" ")).join("\n") + "\n";
 }
-const addWater = () => { if (!m.omega && m.grid.flat().includes(3)) m.omega = 0.2; };
+// With solvent on, a receptor saved without water cells is shown in water. "Remove water" dries it.
+const addWater = () => { if ((m.omega || m.eta) && !m.grid.flat().includes(3)) m.grid = m.grid.map(r => r.map(q => q === 0 ? 3 : q)); };
 const cellsOf = p => s.off[p.o].map(d => [p.r + d[0], p.c + d[1]]);
 
 function update(rescan) {
@@ -148,7 +153,7 @@ function update(rescan) {
     th = thermo(s, m.T);
     $("dF").textContent = f2(th.dF); $("dU").textContent = f2(th.dU); $("dS").textContent = f2(th.mTdS);
     const g = s.poses.filter(p => p.e < s.low + 1e-9).length, pg = g * Math.exp(-s.low / (CFG.R * m.T) - th.lnQ);
-    $("say").textContent = `${s.poses.length} poses fit, out of ${s.ref} on an open sheet. The lowest energy, ${f2(s.low)}, is shared by ${g} ${g === 1 ? "pose" : "poses"} and holds ${(100 * pg).toFixed(pg < 0.1 ? 1 : 0)} % of the population.` + (m.omega ? ` Unbound in water the ligand holds ${f2(th.Uref)} kcal/mol of contacts; ΔU counts what it loses.` + (m.grid.flat().includes(3) ? "" : " This receptor holds no water; set ω to 0 for the model without solvent.") : "");
+    $("say").textContent = `${s.poses.length} poses fit, out of ${s.ref} on an open sheet. The lowest energy, ${f2(s.low)}, is shared by ${g} ${g === 1 ? "pose" : "poses"} and holds ${(100 * pg).toFixed(pg < 0.1 ? 1 : 0)} % of the population.` + (m.omega || m.eta ? ` The ligand's contacts with bulk water are worth ${f2(th.Uref)} kcal/mol; ΔU is measured from there.` + (m.grid.flat().includes(3) ? "" : " This receptor holds no water, so nothing on it faces solvent; set ω and η to 0 for the model without solvent.") : "");
   }
   board(); trace();
 }
@@ -184,7 +189,7 @@ function board() {
   $("lo").textContent = fin.length ? (shown === "p" ? "0 %" : f2(lo)) : ""; $("hi").textContent = fin.length ? (shown === "p" ? "100 %" : shown === "f" ? "5 or more" : f2(hi) + " kcal/mol") : "";
   $("legend").textContent = (m.sites === "contact" ? "Grey, blue and red squares are receptor atoms. " : "Only grey squares block the ligand. ") + "Waves mark water, which the ligand can displace. Circles are the ligand. A click turns a cell from empty to wall, positive, negative, water and back.";
 }
-const edited = () => { pick = "x"; $("lat").lastChild.hidden = false; addWater(); update(true); };
+const edited = () => { pick = "x"; $("lat").lastChild.hidden = false; update(true); };
 function ligand() {
   const g = LAYER.board; g.replaceChildren(); if (!pose) return;
   const q = cellsOf(pose);
@@ -241,15 +246,16 @@ function trace() {
 $("lat").onchange = e => { pick = e.target.value; m.grid = CFG.lattices[pick].grid.map(r => [...r]); $("lat").lastChild.hidden = true; addWater(); update(true); };
 $("map").onchange = e => { shown = e.target.value; board(); };
 $("T").oninput = e => { m.T = +e.target.value; update(false); };
-for (const k of ["eps", "alp", "like", "omega"]) $(k).oninput = e => { m[k] = +e.target.value; update(true); };
+for (const k of ["eps", "alp", "like", "omega", "eta"]) $(k).oninput = e => { m[k] = +e.target.value; update(true); };
 for (const i of [0, 1, 2]) $("a" + i).onchange = () => { m.ligand = [0, 1, 2].map(j => $("a" + j).value).join(""); update(true); };
 $("shape").onchange = e => { m.shapes = e.target.value; update(true); };
 $("site").onchange = e => { m.sites = e.target.value; update(true); };
+$("near").onchange = e => { m.near = e.target.value; update(true); };
 $("recw").onchange = e => { m.recw = e.target.value === "1"; update(true); };
-for (const [id, from, to] of [["wet", 0, 3], ["dry", 3, 0]]) $(id).onclick = () => { m.grid = m.grid.map(r => r.map(q => q === from ? to : q)); edited(); };
+for (const [id, from, to] of [["wet", 0, 3], ["dry", 3, 0]]) $(id).onclick = () => { m.grid = m.grid.map(r => r.map(q => q === from ? to : q)); if (to === 3 && !m.omega && !m.eta) { m.omega = CFG.omega || 0.1; m.eta = CFG.eta || 0.5; } edited(); };
 $("run").onclick = () => sa && !sa.done ? (stop(), $("sa").textContent = "Stopped.") : start();
 $("best").onclick = () => { stop(); pose = s.poses.find(p => p.e < s.low + 1e-9) || null; $("sa").textContent = pose ? `Lowest-energy pose from the exact count: ${f2(s.low)} kcal/mol.` : ""; ligand(); };
-update(true);
+addWater(); update(true);
 const ro = new ResizeObserver(trace); ro.observe($("trace"));
 }
 </script>

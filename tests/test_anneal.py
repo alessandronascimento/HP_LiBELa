@@ -17,8 +17,8 @@ def load(name):
 def test_constant_temperature_samples_boltzmann(shapes):
     """At fixed T the final poses of independent chains must follow exp(-E/RT)."""
     lattice, T, n = load("default"), 600.0, 40000
-    ms = tl.scan(lattice, tl.Ligand("H+-", shapes))
-    run = tl.anneal(lattice, ms.ligand, temperatures=[T], steps_per_stage=600, chains=n, jump=0.2)
+    ms = tl.scan(lattice, tl.Ligand("H+-", shapes), tl.EnergyModel.draft())
+    run = tl.anneal(lattice, ms.ligand, ms.model, temperatures=[T], steps_per_stage=600, chains=n, jump=0.2)
     s, r, c = run.final_pose.T
     seen = torch.zeros(ms.valid.shape, dtype=torch.float64)
     seen.index_put_((s, r, c), torch.ones(n, dtype=torch.float64), accumulate=True)
@@ -35,8 +35,13 @@ def test_constant_temperature_samples_boltzmann(shapes):
 
 @pytest.mark.parametrize("name", NAMES)
 def test_annealing_finds_exact_minimum(name):
-    ms = tl.scan(load(name))
-    run = tl.anneal(load(name), chains=300)
+    for model, lattice in ((tl.EnergyModel.draft(), load(name)), (tl.EnergyModel(), load(name).solvated())):
+        check_minimum(lattice, model)
+
+
+def check_minimum(lattice, model):
+    ms = tl.scan(lattice, model=model)
+    run = tl.anneal(lattice, model=model, steps_per_stage=200, chains=300)
     lowest = float(ms.energies.min())
     assert float(run.best_energy.min()) == pytest.approx(lowest)
     assert (run.best_energy >= lowest - 1e-9).all()

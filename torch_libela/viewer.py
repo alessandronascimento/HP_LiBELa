@@ -33,9 +33,12 @@ def viewer_page(
         "like": model.like_charge,
         "sites": model.sites,
         "omega": model.omega,
+        "eta": model.eta,
+        "near": model.neighbours,
         "receptorWater": model.receptor_water,
         "kernels": {
-            "contact": EnergyModel(neighbours=model.neighbours).kernel.tolist(),
+            "von_neumann": EnergyModel(neighbours="von_neumann").kernel.tolist(),
+            "moore": EnergyModel(neighbours="moore").kernel.tolist(),
             "overlap": EnergyModel(sites="overlap").kernel.tolist(),
         },
         "T": temperature,

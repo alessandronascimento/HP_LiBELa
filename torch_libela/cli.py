@@ -16,6 +16,8 @@ from .scan import scan
 from .thermo import binding_thermodynamics
 from .viewer import write_viewer
 
+DEFAULT = EnergyModel()
+
 
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(prog="torch-libela", description=__doc__)
@@ -25,11 +27,20 @@ def main(argv=None) -> None:
     p.add_argument("--sites", choices=["contact", "overlap"], default="contact")
     p.add_argument("-e", "--epsilon", type=float, default=-0.5, help="kcal/mol (default -0.5)")
     p.add_argument("-a", "--alpha", type=float, default=3.0, help="charge factor (default 3)")
-    p.add_argument("--like-charge", type=float, default=1.5, help="kcal/mol per like pair")
-    p.add_argument("-w", "--omega", type=float, default=0.1, help="water contact of a charged site, as a fraction "
-                   "of epsilon (default 0.2 if the lattice has water cells (3), else 0)")
+    p.add_argument("--neighbours", choices=["von_neumann", "moore"], default=DEFAULT.neighbours,
+                   help="4 or 8 neighbouring cells (default von_neumann)")
+    p.add_argument("--like-charge", type=float, default=DEFAULT.like_charge,
+                   help="kcal/mol per like pair (default %(default)s)")
+    p.add_argument("-w", "--omega", type=float, default=DEFAULT.omega,
+                   help="gain of a charged site per water contact, as a fraction of epsilon (default %(default)s)")
+    p.add_argument("--eta", type=float, default=DEFAULT.eta,
+                   help="penalty of a hydrophobic site per water contact, as a fraction of epsilon "
+                   "(default %(default)s)")
+    p.add_argument("--dry", action="store_true",
+                   help="keep empty cells (0) dry. By default a lattice without water cells (3) is "
+                   "filled with water, unless omega and eta are 0")
     p.add_argument("--receptor-water", action=argparse.BooleanOptionalAction, default=True,
-                   help="also charge for the water that the ligand takes from receptor charges")
+                   help="also count the water that the ligand takes from receptor atoms")
     p.add_argument("-t", "--temperature", type=float, default=300.0, help="K (default 300)")
     p.add_argument("-i", "--ti", type=float, default=25.0, help="scan: first temperature")
     p.add_argument("-f", "--tf", type=float, default=3000.0, help="scan: last temperature")
@@ -45,15 +56,18 @@ def main(argv=None) -> None:
 
     lattice = Lattice.from_file(a.lattice)
     ligand = Ligand(a.ligand, a.shapes)
-    omega = a.omega if a.omega is not None else 0.2 if lattice.has_water else 0.0
-    model = EnergyModel(a.epsilon, a.alpha, a.like_charge, a.sites,
-                        omega=omega, receptor_water=a.receptor_water)
+    model = EnergyModel(a.epsilon, a.alpha, a.like_charge, a.sites, a.neighbours,
+                        a.omega, a.eta, a.receptor_water)
+    if model.has_solvent and not lattice.has_water and not a.dry:
+        lattice = lattice.solvated()
+        print("no water cells in the file: empty cells were filled with water (--dry keeps them dry)")
     states = scan(lattice, ligand, model, a.device)
     b = binding_thermodynamics(states, a.temperature)
     ground = states.ground_states()
 
     print(f"{lattice.name}  ({lattice.shape[0]} x {lattice.shape[1]})\n{lattice}\n")
-    print(f"ligand {ligand.label} ({ligand.shapes}), epsilon {a.epsilon}, alpha {a.alpha}, omega {omega}")
+    print(f"ligand {ligand.label} ({ligand.shapes}), epsilon {a.epsilon}, alpha {a.alpha}, like charges {a.like_charge}, "
+          f"omega {a.omega}, eta {a.eta}, {a.neighbours}")
     print(f"microstates      {states.n_states} (open sheet: {states.reference_states})")
     print(f"lowest energy    {float(states.energies.min()):.4f} kcal/mol, {len(ground)} pose(s)")
     for i in ground[:5].tolist():

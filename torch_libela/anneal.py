@@ -18,10 +18,10 @@ from dataclasses import dataclass
 import torch
 import torch.nn.functional as F
 
-from .energy import EnergyModel
-from .lattice import Lattice
+from .energy import CHARGE_WATER, GREASE_WATER, EnergyModel
+from .lattice import WATER, Lattice
 from .ligand import Ligand
-from .scan import COVERED, N_TYPES, covered_water, site_fields
+from .scan import N_TYPES, covered_water, site_fields
 from .thermo import R_CODATA
 
 
@@ -91,9 +91,11 @@ def anneal(
     base = torch.arange(n_sites, device=device) * site_energy[0].numel()
     shifts = base + offsets[..., 0] * width + offsets[..., 1]  # (states, sites)
 
-    # Water under one ligand site is no longer there for its charged neighbours.
-    water = F.pad(fields[0, 3, COVERED].to(real), (pad,) * 4).flatten()
-    refund = -float(model.coefficients[3]) * covered_water(ligand, model).to(device, real)
+    # Water under one ligand site is no longer there for its neighbours in the ligand.
+    water = F.pad((lattice.grid == WATER).to(device, real), (pad,) * 4).flatten()
+    per_contact = model.coefficients[[CHARGE_WATER, GREASE_WATER]]
+    refund = -torch.einsum("k,kso->so", per_contact, covered_water(ligand, model).double())
+    refund = refund.to(device, real)
     solvent = bool((refund != 0).any())
 
     def energy(state, row, col):

@@ -42,7 +42,8 @@ import torch_libela as tl
 
 lattice = tl.Lattice.from_file("lattices/default.lattice")
 ligand = tl.Ligand("H+-")                          # or [0, 2, -2], as in the draft
-model = tl.EnergyModel(epsilon=-0.5, alpha=3.0)    # kcal/mol; add omega=0.2 for solvent
+model = tl.EnergyModel(epsilon=-0.5, alpha=3.0)    # kcal/mol; solvent is on by default
+lattice = lattice.solvated()                       # water in every empty cell
 states = tl.scan(lattice, ligand, model)           # every pose; device="cuda" also works
 
 b = tl.binding_thermodynamics(states, 300.0)
@@ -66,18 +67,24 @@ Rows and columns, then the states: `0` empty, `1` occupied and hydrophobic, `2` 
 
 ## Solvent
 
-Water cells (`3`) attract the ligand's charged sites with energy ωε per contact and are displaced by the ligand.
-The unbound ligand is in bulk water, and the receptor's charges attract water too, so binding includes
-the cost of desolvating both sides. `0` is then a dry cell.
+Water cells (`3`) are displaced by the ligand. A charged site gains ω|ε| per contact with water, and a hydrophobic site pays η|ε|,
+on the ligand and on the receptor. The unbound ligand is in bulk water, so binding includes desolvation of both sides and
+the burial of hydrophobic surface. `0` is a dry cell, so fill a receptor that stands in water:
 
 ```python
-wet = lattice.solvated()                       # water in every empty cell
-model = tl.EnergyModel(omega=0.2)              # omega = 0 (default) is the model without solvent
-b = tl.binding_thermodynamics(tl.scan(wet, ligand, model), 300.0)
+protein = tl.Lattice.from_file("lattices/globular_receptor.lattice").solvated()
+b = tl.binding_thermodynamics(tl.scan(protein, ligand), 300.0)
 ```
 
-On the command line, a lattice with water cells uses ω = 0.2 unless `--omega` says otherwise.
+The command line does this by itself when the file has no water cell (`--dry` prevents it).
 [docs/MODEL.md](docs/MODEL.md#solvent) has the rules, the options and what they imply.
+
+## Changes in 0.3.0
+
+- New penalty η for hydrophobic atoms in contact with water (default 0.5).
+- New defaults: 4 neighbours, like charges repel (1.5 kcal/mol), ω = 0.1. They are the same in Python, on the command line
+  and in the interactive page.
+- `tl.EnergyModel.draft()` gives the model of versions 0.1 and 0.2 and of the C++ draft.
 
 ## Layout
 

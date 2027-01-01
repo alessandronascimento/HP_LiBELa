@@ -24,28 +24,30 @@ def test_viewer_matches_package(tmp_path):
             for sites in ("contact", "overlap"):
                 for ligand in ("H+-", "++H"):
                     cases.append({"i": i, "shapes": shapes, "sites": sites, "ligand": ligand,
-                                      "eps": -0.4, "alp": 2.2, "like": 0.6, "T": 250})
+                                      "eps": -0.4, "alp": 2.2, "like": 0.6, "near": "moore", "T": 250})
                     ms = tl.scan(lattice, tl.Ligand(ligand, shapes),
-                                 tl.EnergyModel(-0.4, 2.2, 0.6, sites))
+                                 tl.EnergyModel(-0.4, 2.2, 0.6, sites, "moore", omega=0, eta=0))
                     b = tl.binding_thermodynamics(ms, 250)
                     expected.append([ms.n_states, ms.reference_states, float(ms.energies.min()),
                                      float(b.dF), float(b.dU), float(b.minus_TdS)])
     rng = torch.Generator().manual_seed(4)
     states = torch.tensor([0, 0, 1, 2, -2, 3, 3, 3])
-    for i in range(12):  # random receptors with water, some with the receptor-side term
+    for i in range(24):  # random receptors with water, some with the receptor-side term
         grid = states[torch.randint(len(states), (6, 7), generator=rng)]
         shapes, sites = ("triangle", "chain")[i % 2], ("contact", "overlap")[i // 2 % 2]
-        both, ligand = sites == "contact" and i >= 4, ("H+-", "-HH", "+++")[i % 3]
+        near, eta = ("von_neumann", "moore")[i // 12], (0.5, 0.0, 0.8)[i % 3]
+        both, ligand = sites == "contact" and i % 12 >= 4, ("H+-", "-HH", "+++")[i % 3]
         cases.append({"grid": grid.tolist(), "shapes": shapes, "sites": sites, "ligand": ligand,
-                      "eps": -0.4, "alp": 2.2, "like": 0.6, "omega": 0.35, "recw": both, "T": 250})
+                      "eps": -0.4, "alp": 2.2, "like": 0.6, "omega": 0.35, "eta": eta, "near": near,
+                      "recw": both, "T": 250})
         ms = tl.scan(tl.Lattice(grid), tl.Ligand(ligand, shapes),
-                     tl.EnergyModel(-0.4, 2.2, 0.6, sites, omega=0.35, receptor_water=both))
+                     tl.EnergyModel(-0.4, 2.2, 0.6, sites, near, 0.35, eta, both))
         b = tl.binding_thermodynamics(ms, 250)
         expected.append([ms.n_states, ms.reference_states, float(ms.energies.min()),
                          float(b.dF), float(b.dU), float(b.minus_TdS)])
     code = model_code + f"""
     console.log(JSON.stringify({json.dumps(cases)}.map(c => {{
-      const s = scan({{omega: 0, recw: false, grid: CFG.lattices[c.i ?? 0].grid, ...c}}), t = thermo(s, c.T);
+      const s = scan({{omega: 0, eta: 0, recw: false, grid: CFG.lattices[c.i ?? 0].grid, ...c}}), t = thermo(s, c.T);
       return [s.poses.length, s.ref, s.low, t.dF, t.dU, t.mTdS]; }})))"""
     out = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout)
     for ours, theirs in zip(out, expected):
