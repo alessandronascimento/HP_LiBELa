@@ -25,8 +25,8 @@ def main(argv=None) -> None:
     p.add_argument("--sites", choices=["contact", "overlap"], default="contact")
     p.add_argument("-e", "--epsilon", type=float, default=-0.5, help="kcal/mol (default -0.5)")
     p.add_argument("-a", "--alpha", type=float, default=3.0, help="charge factor (default 3)")
-    p.add_argument("--like-charge", type=float, default=0.0, help="kcal/mol per like pair")
-    p.add_argument("-w", "--omega", type=float, help="water contact of a charged site, as a fraction "
+    p.add_argument("--like-charge", type=float, default=1.5, help="kcal/mol per like pair")
+    p.add_argument("-w", "--omega", type=float, default=0.1, help="water contact of a charged site, as a fraction "
                    "of epsilon (default 0.2 if the lattice has water cells (3), else 0)")
     p.add_argument("--receptor-water", action=argparse.BooleanOptionalAction, default=True,
                    help="also charge for the water that the ligand takes from receptor charges")
